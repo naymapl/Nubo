@@ -1,0 +1,1 @@
+"HOSTKEY_CHANGED" = "WARNING: the server's host key has changed since the last connection!\n\nThis may mean the server was reinstalled, but it can also be an eavesdropping attempt (man-in-the-middle attack). The connection was stopped.\n\nIf you know the server was changed, remove the old key in Terminal:\nssh-keygen -R <server-address>\nand connect again.";
