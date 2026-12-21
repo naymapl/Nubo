@@ -166,9 +166,14 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
                          backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
+        w.isMovableByWindowBackground = true
+        // No traffic lights: the content starts right at the top (Later / Esc closes the window).
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { w.standardWindowButton(b)?.isHidden = true }
         w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: view)
-        w.setContentSize(w.contentView!.fittingSize)
+        let hosting = NSHostingView(rootView: view)
+        hosting.safeAreaRegions = []   // lay out from the very top, under the hidden title bar
+        w.contentView = hosting
+        w.setContentSize(hosting.fittingSize)
         w.center()
         offerWindow = w
         NSApp.activate(ignoringOtherApps: true)
@@ -384,9 +389,8 @@ struct UpdateOfferView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 30)
-        .padding(.bottom, 18)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
         .frame(width: 480)
     }
 }
