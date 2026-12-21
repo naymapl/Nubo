@@ -90,7 +90,8 @@ To samo pole filtruje zapisane serwery: wpisz fragment nazwy, a Enter połączy 
 
 - **Edycja w zewnętrznym edytorze** (VS Code, BBEdit, Sublime Text, TextEdit…). Zapisz plik, a Nubo samo wyśle zmiany na serwer.
 - Ustawienie domyślnego edytora albo wybór innego dla jednego pliku.
-- Nowy folder, nowy plik, zmiana nazwy, usuwanie.
+- **Zmiana nazwy bezpośrednio na liście**, jak w Finderze: kliknij nazwę zaznaczonego pliku albo naciśnij Enter.
+- Nowy folder, nowy plik, usuwanie.
 - **Uprawnienia** (chmod) z wygodnym okienkiem, także rekursywnie.
 - **Kopiowanie ścieżki** lub pełnego adresu URL pliku.
 
@@ -107,7 +108,7 @@ To samo pole filtruje zapisane serwery: wpisz fragment nazwy, a Enter połączy 
 | <kbd>⌘</kbd> <kbd>K</kbd> | Szybkie połączenie | | <kbd>⌘</kbd> <kbd>↩</kbd> | Prześlij do drugiego panelu |
 | <kbd>⌘</kbd> <kbd>T</kbd> | Nowa karta | | <kbd>⌘</kbd> <kbd>E</kbd> | Edytuj w edytorze |
 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>S</kbd> | Pokaż serwery | | <kbd>⌘</kbd> <kbd>Y</kbd> | Quick Look |
-| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> | Rozłącz | | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd> | Zmień nazwę |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> | Rozłącz | | <kbd>↩</kbd> | Zmień nazwę |
 | <kbd>⌃</kbd> <kbd>⇥</kbd> | Przełącz panel | | <kbd>⌘</kbd> <kbd>I</kbd> | Uprawnienia |
 | <kbd>⌘</kbd> <kbd>[</kbd> / <kbd>]</kbd> | Wstecz / Dalej | | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>C</kbd> | Kopiuj ścieżkę |
 | <kbd>⌘</kbd> <kbd>↑</kbd> | Folder nadrzędny | | <kbd>⌘</kbd> <kbd>⌫</kbd> | Usuń |

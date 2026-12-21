@@ -48,7 +48,9 @@ final class FileOutlineView: NSOutlineView {
         let cmd = event.modifierFlags.contains(.command)
         switch event.keyCode {
         case 49: coordinator?.quickLook(); return                        // space
-        case 36, 76: coordinator?.openSelection(); return                // return / enter
+        case 36, 76:                                                     // return / enter: rename, like Finder
+            if coordinator?.beginRenameOfSelection() != true { coordinator?.openSelection() }
+            return
         case 51, 117: coordinator?.deleteSelection(); return             // delete
         case 125 where cmd: coordinator?.openSelection(); return         // ⌘↓
         case 126 where cmd: coordinator?.pane.goUp(); return             // ⌘↑
@@ -62,9 +64,34 @@ final class FileOutlineView: NSOutlineView {
         return ok
     }
 
+    /// Finder-style "slow second click": clicking the name of the already selected item renames it.
+    private var pendingRename: DispatchWorkItem?
+
+    func cancelPendingRename() {
+        pendingRename?.cancel()
+        pendingRename = nil
+    }
+
     override func mouseDown(with event: NSEvent) {
+        cancelPendingRename()
+        let wasActive = window?.firstResponder === self
+        let point = convert(event.locationInWindow, from: nil)
+        let row = self.row(at: point)
+        let onName = row >= 0 && coordinator?.nameTextFrame(row: row)?.contains(point) == true
+        let wasOnlySelection = row >= 0 && selectedRowIndexes == IndexSet(integer: row)
         coordinator?.becameActive()
-        super.mouseDown(with: event)
+        super.mouseDown(with: event)   // returns after the mouse goes up (or after a drag)
+        guard event.clickCount == 1, wasActive, onName, wasOnlySelection,
+              event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+              let window else { return }
+        let up = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard hypot(up.x - point.x, up.y - point.y) < 4 else { return }   // it was a drag
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.selectedRowIndexes == IndexSet(integer: row) else { return }
+            _ = self.coordinator?.beginRename(row: row)
+        }
+        pendingRename = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
     }
 
     override func drawBackground(inClipRect clipRect: NSRect) {
@@ -175,7 +202,7 @@ struct FileListView: NSViewRepresentable {
     // MARK: - Coordinator
 
     @MainActor
-    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSFilePromiseProviderDelegate {
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSFilePromiseProviderDelegate, NSTextFieldDelegate {
         var pane: PaneModel
         weak var outline: FileOutlineView?
         var roots: [FileNode] = []
@@ -192,7 +219,100 @@ struct FileListView: NSViewRepresentable {
             return q
         }()
 
-        init(pane: PaneModel) { self.pane = pane }
+        init(pane: PaneModel) {
+            self.pane = pane
+            super.init()
+            pane.inlineRename = { [weak self] file in self?.beginRename(path: file.path) ?? false }
+        }
+
+        // MARK: Inline rename
+
+        private var renaming: (node: FileNode, field: NSTextField)?
+        private var renameCancelled = false
+
+        func nameTextFrame(row: Int) -> NSRect? {
+            guard let outline, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView,
+                  let tf = cell.textField else { return nil }
+            // Only the text itself counts, not the empty space after a short name.
+            let width = min(tf.bounds.width, tf.attributedStringValue.size().width + 6)
+            return outline.convert(NSRect(x: 0, y: 0, width: width, height: tf.bounds.height), from: tf)
+        }
+
+        @discardableResult
+        func beginRenameOfSelection() -> Bool {
+            guard let outline, outline.selectedRowIndexes.count == 1 else { return false }
+            return beginRename(row: outline.selectedRow)
+        }
+
+        func beginRename(path: String) -> Bool {
+            guard let outline else { return false }
+            for r in 0..<outline.numberOfRows where (outline.item(atRow: r) as? FileNode)?.file.path == path {
+                outline.selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
+                return beginRename(row: r)
+            }
+            return false
+        }
+
+        func beginRename(row: Int) -> Bool {
+            guard let outline, renaming == nil, let node = outline.item(atRow: row) as? FileNode else { return false }
+            outline.scrollRowToVisible(row)
+            guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
+                  let tf = cell.textField else { return false }
+            outline.cancelPendingRename()
+            renaming = (node, tf)
+            renameCancelled = false
+            tf.stringValue = node.file.name
+            tf.isEditable = true
+            tf.isSelectable = true
+            tf.drawsBackground = true
+            tf.backgroundColor = .textBackgroundColor
+            tf.focusRingType = .exterior
+            tf.lineBreakMode = .byClipping
+            tf.delegate = self
+            outline.window?.makeFirstResponder(tf)
+            // Select the name without its extension, like Finder.
+            let name = node.file.name as NSString
+            let ext = name.pathExtension
+            let length = (!node.file.isDirectory && !ext.isEmpty && name.length > ext.count + 1)
+                ? name.length - ext.count - 1 : name.length
+            tf.currentEditor()?.selectedRange = NSRange(location: 0, length: length)
+            return true
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard renaming != nil else { return false }
+            if selector == #selector(NSResponder.cancelOperation(_:)) {
+                renameCancelled = true
+                outline?.window?.makeFirstResponder(outline)
+                return true
+            }
+            if selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.insertTab(_:)) {
+                outline?.window?.makeFirstResponder(outline)
+                return true
+            }
+            return false
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let (node, tf) = renaming else { return }
+            renaming = nil
+            let newName = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            tf.isEditable = false
+            tf.isSelectable = false
+            tf.drawsBackground = false
+            tf.focusRingType = .none
+            tf.lineBreakMode = .byTruncatingMiddle
+            tf.delegate = nil
+            tf.stringValue = node.file.name
+            if outline?.window?.firstResponder !== outline { outline?.window?.makeFirstResponder(outline) }
+            guard !renameCancelled, !newName.isEmpty, newName != node.file.name else { return }
+            if newName.contains("/") {
+                NSSound.beep()
+                return
+            }
+            tf.stringValue = newName   // show the new name right away
+            pane.rename(node.file, to: newName)
+        }
 
         // MARK: Loading
 
@@ -384,6 +504,7 @@ struct FileListView: NSViewRepresentable {
         // MARK: Actions
 
         @objc func doubleClick(_ sender: Any?) {
+            outline?.cancelPendingRename()
             guard let outline, outline.clickedRow >= 0, let node = outline.item(atRow: outline.clickedRow) as? FileNode else { return }
             pane.open(node.file)
         }

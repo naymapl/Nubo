@@ -338,9 +338,17 @@ final class PaneModel: ObservableObject, Identifiable {
         }
     }
 
+    /// Set by the file list: edits the name in place. Returns false when the row is not on screen.
+    var inlineRename: ((RemoteFile) -> Bool)?
+
     func rename(_ file: RemoteFile) {
+        if inlineRename?(file) == true { return }
         guard let name = Prompts.text(L("Rename"), LF("New name for “%@”:", file.name), value: file.name, ok: L("Rename")),
               name != file.name else { return }
+        rename(file, to: name)
+    }
+
+    func rename(_ file: RemoteFile, to name: String) {
         let target = Path.join(Path.parent(file.path), name)
         Task {
             do {
