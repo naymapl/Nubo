@@ -39,6 +39,7 @@ enum FSError: LocalizedError {
 extension Error {
     var isCancellation: Bool {
         if let e = self as? FSError, e.isCancelled { return true }
+        if (self as? URLError)?.code == .cancelled { return true }
         return self is CancellationError
     }
 }

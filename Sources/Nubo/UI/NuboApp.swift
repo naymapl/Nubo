@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
         }
         Notifier.requestAuthorization()
+        if Bundle.main.bundleIdentifier != nil {
+            MainActor.assumeIsolated { Updater.shared.start() }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -98,6 +101,9 @@ struct NuboCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(L("Check for Updates…")) { Task { await Updater.shared.check(userInitiated: true) } }
+        }
         CommandGroup(after: .newItem) {
             Button(L("New Tab")) {
                 TabHelper.requestTab()

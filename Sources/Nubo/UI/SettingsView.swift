@@ -24,6 +24,7 @@ struct SettingsView: View {
                 Toggle(L("Show hidden files by default"), isOn: $showHidden)
                 Toggle(L("Show icon in the menu bar"), isOn: $showMenuBar)
                 Toggle(L("Notify when transfers finish"), isOn: $notifications)
+                UpdateSettings()
             }
             .formStyle(.grouped)
             .tabItem { Label(L("General"), systemImage: "gearshape") }
@@ -44,7 +45,34 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .tabItem { Label(L("Transfers"), systemImage: "arrow.up.arrow.down") }
         }
-        .frame(width: 500, height: 340)
+        .frame(width: 500, height: 420)
+    }
+}
+
+struct UpdateSettings: View {
+    @AppStorage(Updater.autoCheckKey) private var autoCheck = true
+    @ObservedObject private var updater = Updater.shared
+
+    var body: some View {
+        Section {
+            Toggle(L("Check for updates automatically"), isOn: $autoCheck)
+            LabeledContent {
+                Button(L("Check Now")) { Task { await updater.check(userInitiated: true) } }
+                    .disabled(updater.isChecking)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LF("Version %@", Updater.currentVersion))
+                    Text(updater.isChecking ? L("Checking…")
+                         : updater.lastCheck.map { LF("Last checked %@", Fmt.relative($0)) } ?? L("Not checked yet"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text(L("Updates"))
+        } footer: {
+            Text(L("Nubo asks GitHub once a day whether a new version is available. Nothing about you or your servers is sent."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

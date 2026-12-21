@@ -101,6 +101,13 @@ To samo pole filtruje zapisane serwery: wpisz fragment nazwy, a Enter połączy 
 - Menu kontekstowe pod prawym przyciskiem myszy w każdym miejscu.
 - Opcjonalna ikona w **pasku menu**.
 
+### 🔄 Aktualizacje
+
+- Nubo raz dziennie sprawdza, czy na GitHubie jest nowa wersja, i pokazuje listę zmian.
+- Jednym kliknięciem pobiera, sprawdza i instaluje aktualizację, a potem uruchamia się ponownie.
+- Każda aktualizacja jest weryfikowana sumą kontrolną SHA-256 przed instalacją.
+- Sprawdzanie wyłączysz w **Ustawieniach**, a ręcznie uruchomisz przez **Nubo → Sprawdź uaktualnienia…**.
+
 ## Skróty klawiszowe
 
 | Skrót | Akcja | | Skrót | Akcja |
@@ -135,7 +142,7 @@ xattr -dr com.apple.quarantine /Applications/Nubo.app
 - Hasła do serwerów i kluczy SSH są przechowywane wyłącznie w **Pęku kluczy macOS**.
 - Lista serwerów jest zapisana lokalnie w `~/Library/Application Support/Nubo`. Po włączeniu synchronizacji trafia też na Twój iCloud Drive, ale **bez haseł**.
 - Połączenia SFTP przechodzą przez systemowy `ssh` z pełną weryfikacją kluczy serwerów.
-- Nubo nie zbiera żadnych danych i nie łączy się z niczym poza serwerami, które sam dodasz.
+- Nubo nie zbiera żadnych danych. Łączy się tylko z serwerami, które sam dodasz, oraz raz dziennie z GitHubem, żeby sprawdzić, czy jest nowa wersja. Nie wysyła przy tym żadnych informacji o Tobie ani Twoich serwerach, a sprawdzanie możesz wyłączyć w Ustawieniach.
 
 ## Najczęstsze pytania
 
@@ -160,6 +167,8 @@ open build/Nubo.app
 ```
 
 Skrypt buduje wersję release, dodaje ikonę i podpisuje aplikację lokalnie, a gotowe `Nubo.app` zapisuje w folderze `build/`.
+
+Nowe wydanie publikuje `./scripts/release.sh 1.2 opis.md`: buduje aplikację, pakuje ją jako `Nubo.zip`, dopisuje do opisu sumę SHA-256 (sprawdzaną przez wbudowany aktualizator) i tworzy wydanie na GitHubie.
 
 ### Struktura projektu
 
