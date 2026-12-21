@@ -184,6 +184,7 @@ final class PaneModel: ObservableObject, Identifiable {
                                                                message: server.subtitle,
                                                                saveLabel: L("Remember in Keychain")) else {
                         isConnecting = false
+                        await stayOnServerList()
                         return
                     }
                     pw = entered
@@ -210,7 +211,11 @@ final class PaneModel: ObservableObject, Identifiable {
                 newFS.disconnect()
                 guard let (entered, save) = Prompts.secret(title: LF("Password for %@", server.displayName),
                                                            message: L("The password was not accepted. Try again.") + "\n\n" + msg,
-                                                           saveLabel: L("Remember in Keychain")) else { break }
+                                                           saveLabel: L("Remember in Keychain")) else {
+                    isConnecting = false
+                    await stayOnServerList()
+                    return
+                }
                 pw = entered
                 if save { Keychain.set(entered, account: Keychain.serverAccount(server.id)) }
             } catch {
@@ -220,10 +225,22 @@ final class PaneModel: ObservableObject, Identifiable {
                     errorMessage = error.localizedDescription
                     Prompts.error(LF("Could not connect to %@", server.displayName), error)
                 }
+                await stayOnServerList()
                 return
             }
         }
         isConnecting = false
+        browser?.objectWillChange.send()
+    }
+
+    /// After a failed or cancelled connection: keep the server list on screen instead of local files.
+    private func stayOnServerList() async {
+        showingServers = true
+        browser?.activePaneID = id
+        var isDir: ObjCBool = false
+        if !FileManager.default.fileExists(atPath: path, isDirectory: &isDir) || !isDir.boolValue {
+            await navigate(to: FileManager.default.homeDirectoryForCurrentUser.path, record: false, revealFiles: false)
+        }
         browser?.objectWillChange.send()
     }
 
@@ -235,7 +252,7 @@ final class PaneModel: ObservableObject, Identifiable {
     func disconnect(silently: Bool = false) {
         keepAlive?.invalidate()
         keepAlive = nil
-        guard !fs.isLocal else { showingServers = false; return }
+        guard !fs.isLocal else { if !silently { showingServers = false }; return }
         let old = fs
         old.disconnect()
         old.log.append(L("Disconnected."), .info)
