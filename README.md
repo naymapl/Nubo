@@ -46,6 +46,7 @@
 - **FTP i FTPS:** szyfrowanie *explicit* (AUTH TLS) i *implicit*, tryb pasywny lub aktywny oraz wybór kodowania nazw plików (UTF-8, Windows-1250, ISO-8859-2 i inne).
 - **Stabilne połączenie:** podtrzymywanie połączenia (keep-alive) i automatyczne ponowne łączenie po zerwaniu.
 - **Wiele naraz:** pracuj w kartach i osobnych oknach, z kilkoma serwerami jednocześnie.
+- **Szybkie transfery:** wiele plików naraz, a duże pliki SFTP przez kilka połączeń jednocześnie (liczbę ustawisz sam).
 - **Dziennik połączenia:** podgląd komunikacji z serwerem, przydatny, gdy coś nie działa.
 
 ### ⚡ Szybkie połączenie
