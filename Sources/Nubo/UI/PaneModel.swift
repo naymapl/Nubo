@@ -23,7 +23,13 @@ final class PaneModel: ObservableObject, Identifiable {
     @Published var showingServers = false
     /// Entries most recently dragged out of this pane, by path.
     var dragCache: [String: RemoteFile] = [:]
-    @Published var showHidden: Bool { didSet { recompute() } }
+    /// The last choice is remembered: new windows and the next launch start with it.
+    @Published var showHidden: Bool {
+        didSet {
+            UserDefaults.standard.set(showHidden, forKey: "showHiddenFiles")
+            recompute()
+        }
+    }
     @Published var filter = "" { didSet { recompute() } }
     @Published var sortKey: SortKey = .name { didSet { recompute() } }
     @Published var ascending = true { didSet { recompute() } }
