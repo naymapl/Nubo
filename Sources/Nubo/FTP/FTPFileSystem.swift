@@ -92,6 +92,9 @@ final class FTPFileSystem: FileSystem {
         Curl.setLong(h, CURLOPT_FTP_FILEMETHOD, Int(CURLFTPMETHOD_NOCWD.rawValue))
         Curl.setLong(h, CURLOPT_FTP_USE_EPSV, 1)
         Curl.setLong(h, CURLOPT_TCP_KEEPALIVE, 1)
+        // curl's defaults (16 KB / 64 KB) hold back fast connections.
+        Curl.setLong(h, CURLOPT_BUFFERSIZE, 512 * 1024)
+        Curl.setLong(h, CURLOPT_UPLOAD_BUFFERSIZE, 512 * 1024)
         if s.proto == .ftpsExplicit { Curl.setLong(h, CURLOPT_USE_SSL, Int(CURLUSESSL_ALL)) }
         if s.proto.isTLS && s.ignoreCertificateErrors {
             Curl.setLong(h, CURLOPT_SSL_VERIFYPEER, 0)
@@ -236,6 +239,16 @@ final class FTPFileSystem: FileSystem {
         return entries.first { $0.name == name }
     }
 
+    /// FTP has no cheap way to look up one file, so read each parent folder once.
+    func existing(_ paths: [String]) async throws -> [String: RemoteFile] {
+        var found: [String: RemoteFile] = [:]
+        for (parent, group) in Dictionary(grouping: paths, by: { Path.parent($0) }) {
+            let entries = Dictionary(try await list(parent).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+            for p in group { found[p] = entries[Path.name(p)] }
+        }
+        return found
+    }
+
     func makeDirectory(_ path: String) async throws { try await quote(["MKD \(path)"], path: path) }
     func removeFile(_ path: String) async throws { try await quote(["DELE \(path)"], path: path) }
     func removeDirectory(_ path: String) async throws { try await quote(["RMD \(path)"], path: path) }
@@ -295,6 +308,9 @@ final class FTPFileSystem: FileSystem {
             try self.perform(h, url: self.url(path), cb, path: path)
         }
     }
+
+    /// Each needs its own connection, and servers often allow only a few per user.
+    let maxParallelOperations = 3
 
     /// FTP can only do one thing per connection, so transfers get their own.
     func transferConnection() async throws -> FileSystem {

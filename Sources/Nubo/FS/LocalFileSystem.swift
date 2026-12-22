@@ -95,6 +95,7 @@ final class LocalFileSystem: FileSystem {
     }
 
     func transferConnection() async throws -> FileSystem { self }
+    let maxParallelOperations = 16
 
     static func copy(from src: URL, to dst: URL, offset: Int64, progress: @escaping ProgressHandler) async throws {
         try await Task.detached(priority: .utility) {

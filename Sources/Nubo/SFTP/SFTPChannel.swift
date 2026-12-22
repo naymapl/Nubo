@@ -1,5 +1,33 @@
 import Foundation
 
+/// Answer to a request that has already been sent; await it whenever convenient.
+final class SFTPReply {
+    private let lock = NSLock()
+    private var result: Result<SFTPPacket, Error>?
+    private var waiter: CheckedContinuation<SFTPPacket, Error>?
+
+    fileprivate func complete(_ r: Result<SFTPPacket, Error>) {
+        let w: CheckedContinuation<SFTPPacket, Error>? = lock.locked {
+            guard result == nil else { return nil }
+            result = r
+            defer { waiter = nil }
+            return waiter
+        }
+        w?.resume(with: r)
+    }
+
+    /// May be awaited by one task at a time.
+    func value() async throws -> SFTPPacket {
+        try await withCheckedThrowingContinuation { cont in
+            let ready: Result<SFTPPacket, Error>? = lock.locked {
+                if result == nil { waiter = cont }
+                return result
+            }
+            if let ready { cont.resume(with: ready) }
+        }
+    }
+}
+
 /// One running `ssh -s host sftp` process speaking SFTP v3 over its stdin/stdout.
 /// Requests are multiplexed by id, so many can be in flight at once.
 final class SFTPChannel {
@@ -9,7 +37,8 @@ final class SFTPChannel {
     private let writeQueue = DispatchQueue(label: "nubo.sftp.write")
     private var buffer = Data()
     private var nextID: UInt32 = 1
-    private var pending: [UInt32: CheckedContinuation<SFTPPacket, Error>] = [:]
+    private var pending: [UInt32: SFTPReply] = [:]
+    private var activeTransfers = 0
     private var versionWaiter: CheckedContinuation<UInt32, Error>?
     private var closedError: Error?
     private var stderrBuffer = Data()
@@ -20,6 +49,13 @@ final class SFTPChannel {
     init(log: ConnectionLog) { self.log = log }
 
     var isAlive: Bool { lock.locked { closedError == nil } }
+
+    /// ssh itself keeps at most 2 MB in flight per direction. Files transferred at the same time
+    /// share that budget, so browsing stays responsive during big transfers.
+    private static let maxInFlight = 64
+    var transferWindow: Int { lock.locked { max(4, Self.maxInFlight / max(1, activeTransfers)) } }
+    func beginTransfer() { lock.locked { activeTransfers += 1 } }
+    func endTransfer() { lock.locked { activeTransfers -= 1 } }
 
     func start(arguments: [String], environment: [String: String]) throws {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -111,36 +147,41 @@ final class SFTPChannel {
     }
 
     func request(_ type: UInt8, _ build: (inout SFTPWriter) -> Void) async throws -> SFTPPacket {
-        var body = SFTPWriter()
-        body.u8(type)
-        body.u32(0) // placeholder for id
-        build(&body)
-        let payload = body.data
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<SFTPPacket, Error>) in
-            lock.lock()
-            if let e = closedError {
-                lock.unlock()
-                cont.resume(throwing: e)
-                return
-            }
+        try await send(type, build).value()
+    }
+
+    /// Sends a request right away and returns its future answer. Requests reach the server in call order.
+    func send(_ type: UInt8, _ build: (inout SFTPWriter) -> Void) -> SFTPReply {
+        var w = SFTPWriter()
+        w.u32(0) // length, filled in below
+        w.u8(type)
+        w.u32(0) // id, filled in below
+        build(&w)
+        var frame = w.data
+        withUnsafeBytes(of: UInt32(frame.count - 4).bigEndian) { frame.replaceSubrange(0..<4, with: $0) }
+
+        let reply = SFTPReply()
+        let closed: Error? = lock.locked {
+            if let e = closedError { return e }
             let id = nextID
             nextID &+= 1
             if nextID == 0 { nextID = 1 }
-            pending[id] = cont
-            lock.unlock()
-            var data = payload
-            withUnsafeBytes(of: id.bigEndian) { idBytes in
-                data.replaceSubrange(1..<5, with: idBytes)
-            }
-            send(frame: data)
+            pending[id] = reply
+            withUnsafeBytes(of: id.bigEndian) { frame.replaceSubrange(5..<9, with: $0) }
+            write(frame)   // queued inside the lock: keeps the order of ids and frames the same
+            return nil
         }
+        if let closed { reply.complete(.failure(closed)) }
+        return reply
     }
 
     private func send(frame body: Data) {
         var frame = SFTPWriter()
-        frame.u32(UInt32(body.count))
-        frame.data.append(body)
-        let data = frame.data
+        frame.bytes(body)
+        write(frame.data)
+    }
+
+    private func write(_ data: Data) {
         writeQueue.async { [weak self] in
             guard let self else { return }
             do {
@@ -154,19 +195,19 @@ final class SFTPChannel {
     // MARK: - Reading
 
     private func consume(_ d: Data) {
-        var ready: [(CheckedContinuation<SFTPPacket, Error>, SFTPPacket)] = []
+        var ready: [(SFTPReply, SFTPPacket)] = []
         var version: (CheckedContinuation<UInt32, Error>, UInt32)?
         var protocolError = false
 
         lock.lock()
         buffer.append(d)
-        while buffer.count >= 4 {
-            let b = buffer.startIndex
+        var b = buffer.startIndex
+        while buffer.endIndex - b >= 4 {
             let len = Int(UInt32(buffer[b]) << 24 | UInt32(buffer[b + 1]) << 16 | UInt32(buffer[b + 2]) << 8 | UInt32(buffer[b + 3]))
             if len < 1 || len > 8 * 1024 * 1024 { protocolError = true; break }
-            guard buffer.count >= 4 + len else { break }
+            guard buffer.endIndex - b >= 4 + len else { break }
             let packet = buffer.subdata(in: b + 4 ..< b + 4 + len)
-            buffer = buffer.subdata(in: b + 4 + len ..< buffer.endIndex)
+            b += 4 + len
             let type = packet[0]
             if type == SFTPType.version {
                 var r = SFTPReader(packet, pos: 1)
@@ -181,10 +222,11 @@ final class SFTPChannel {
                 ready.append((cont, SFTPPacket(type: type, id: id, payload: packet.subdata(in: 5..<packet.count))))
             }
         }
+        if b > buffer.startIndex { buffer = buffer.subdata(in: b ..< buffer.endIndex) }
         lock.unlock()
 
         if let (w, v) = version { w.resume(returning: v) }
-        for (c, p) in ready { c.resume(returning: p) }
+        for (c, p) in ready { c.complete(.success(p)) }
         if protocolError {
             fail(FSError.server(L("The server sent unexpected data. A login script (e.g. .bashrc) printing text can break SFTP.")))
             if process.isRunning { process.terminate() }
@@ -209,7 +251,7 @@ final class SFTPChannel {
     }
 
     private func fail(_ error: Error) {
-        let (conts, waiter, first): ([CheckedContinuation<SFTPPacket, Error>], CheckedContinuation<UInt32, Error>?, Bool) = lock.locked {
+        let (replies, waiter, first): ([SFTPReply], CheckedContinuation<UInt32, Error>?, Bool) = lock.locked {
             let first = closedError == nil
             if first { closedError = error }
             let c = Array(pending.values)
@@ -220,7 +262,7 @@ final class SFTPChannel {
         }
         let err = lock.locked { closedError ?? error }
         waiter?.resume(throwing: err)
-        for c in conts { c.resume(throwing: err) }
+        for r in replies { r.complete(.failure(err)) }
         if first { onClose?() }
     }
 }

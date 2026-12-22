@@ -77,6 +77,7 @@ private func kindIcon(_ k: TransferJob.Kind) -> String {
     case .upload: return "arrow.up"
     case .download: return "arrow.down"
     case .copy: return "arrow.left.arrow.right"
+    case .delete: return "trash"
     }
 }
 
@@ -136,6 +137,12 @@ struct TransferRow: View {
         let progress = LF("%@ of %@", Fmt.size(job.doneBytes), Fmt.size(job.totalBytes))
         let files = job.filesTotal > 1 ? " · " + LF("file %d of %d", min(job.filesDone + 1, job.filesTotal), job.filesTotal) : ""
         switch job.state {
+        case .preparing where job.kind == .delete && job.filesTotal > 0:
+            return LF("Listing folders… %d files found", job.filesTotal)
+        case .running where job.kind == .delete:
+            return LF("Deleting… %d of %d", job.filesDone, job.filesTotal) + "\n" + job.currentFile
+        case .completed where job.kind == .delete:
+            return LF("Deleted %d items", job.filesDone) + " · " + Fmt.duration((job.finishedAt ?? Date()).timeIntervalSince(job.startedAt))
         case .queued: return L("Waiting…")
         case .preparing:
             if job.filesTotal == 0 { return L("Preparing (listing folders)…") }
@@ -161,7 +168,9 @@ struct TransferRow: View {
         HStack(spacing: 2) {
             switch job.state {
             case .running, .preparing, .queued:
-                IconButton(systemImage: "pause.fill", help: L("Pause")) { manager.pause(job) }
+                if job.kind != .delete {
+                    IconButton(systemImage: "pause.fill", help: L("Pause")) { manager.pause(job) }
+                }
                 IconButton(systemImage: "xmark", help: L("Cancel")) { manager.cancel(job) }
             case .paused:
                 IconButton(systemImage: "play.fill", help: L("Resume")) { manager.resume(job) }
@@ -253,7 +262,7 @@ struct HistoryRow: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 1) {
                 Text(Fmt.date(entry.date)).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                Text(entry.success ? Fmt.size(entry.bytes) : entry.message)
+                Text(entry.success && entry.kind != .delete ? Fmt.size(entry.bytes) : entry.message)
                     .font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
             }
         }

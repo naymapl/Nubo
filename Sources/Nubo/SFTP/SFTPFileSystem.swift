@@ -46,11 +46,15 @@ final class SFTPFileSystem: FileSystem {
     func connect() async throws {
         let task: Task<Void, Error> = lock.locked {
             if let t = connectTask { return t }
-            let t = Task { try await self.doConnect() }
+            // Many transfers may notice a dropped connection at once: only the first reconnects.
+            if let ch = channel, ch.isAlive { return Task {} }
+            let t = Task {
+                defer { self.lock.locked { self.connectTask = nil } }
+                try await self.doConnect()
+            }
             connectTask = t
             return t
         }
-        defer { lock.locked { connectTask = nil } }
         try await task.value
     }
 
@@ -311,112 +315,119 @@ final class SFTPFileSystem: FileSystem {
     }
 
     private static let chunk: UInt32 = 32 * 1024
-    private static let window = 32
+
+    /// Data from a read answer; nil at the end of the file.
+    private static func readData(_ p: SFTPPacket, _ path: String) throws -> Data? {
+        if p.type == SFTPType.data { var r = p.reader; return try r.bytes() }
+        if let (code, msg) = p.status() {
+            if code == SFTPStatus.eof { return nil }
+            try throwStatus(code, msg, path)
+        }
+        throw FSError.server(L("Unexpected server response."))
+    }
 
     func download(_ path: String, to local: URL, offset: Int64, progress: @escaping ProgressHandler) async throws {
         let ch = try await liveChannel()
+        ch.beginTransfer()
+        defer { ch.endTransfer() }
         let h = try handle(try await ch.request(SFTPType.open) {
             $0.string(path); $0.u32(SFTPOpen.read); $0.attrs(SFTPAttrs())
         }, path)
-        var inflight: [(UInt64, UInt32, Task<Data?, Error>)] = []
-        do {
-            let st = try await ch.request(SFTPType.fstat) { $0.bytes(h) }
-            var size: UInt64 = 0
-            if st.type == SFTPType.attrs { var r = st.reader; size = (try r.attrs()).size ?? 0 }
-            let out = try LocalFileSystem.openForWriting(local, offset: offset)
-            defer { try? out.close() }
+        // Sent after everything else on this handle; the answer does not matter.
+        defer { _ = ch.send(SFTPType.close) { $0.bytes(h) } }
 
-            func read(_ off: UInt64, _ len: UInt32) -> Task<Data?, Error> {
-                Task {
-                    let p = try await ch.request(SFTPType.read) { $0.bytes(h); $0.u64(off); $0.u32(len) }
-                    if p.type == SFTPType.data { var r = p.reader; return try r.bytes() }
-                    if let (code, msg) = p.status() {
-                        if code == SFTPStatus.eof { return nil }
-                        try Self.throwStatus(code, msg, path)
-                    }
-                    throw FSError.server(L("Unexpected server response."))
-                }
-            }
+        func read(_ off: UInt64, _ len: UInt32) -> SFTPReply {
+            ch.send(SFTPType.read) { $0.bytes(h); $0.u64(off); $0.u32(len) }
+        }
 
-            var next = UInt64(offset)
-            var written = UInt64(offset)
-            func fill() {
-                while inflight.count < Self.window && next < size {
-                    let len = UInt32(min(UInt64(Self.chunk), size - next))
-                    inflight.append((next, len, read(next, len)))
-                    next += UInt64(len)
-                }
+        // Ask for the size and the first piece together: small files then need no further round trip.
+        let info = ch.send(SFTPType.fstat) { $0.bytes(h) }
+        var next = UInt64(offset)
+        var inflight: [(UInt64, UInt32, SFTPReply)] = [(next, Self.chunk, read(next, Self.chunk))]
+        next += UInt64(Self.chunk)
+
+        let st = try await info.value()
+        var size: UInt64 = 0
+        if st.type == SFTPType.attrs { var r = st.reader; size = (try r.attrs()).size ?? 0 }
+        let out = try LocalFileSystem.openForWriting(local, offset: offset)
+        defer { try? out.close() }
+
+        var written = UInt64(offset)
+        func fill() {
+            let window = ch.transferWindow
+            while inflight.count < window && next < size {
+                let len = UInt32(min(UInt64(Self.chunk), size - next))
+                inflight.append((next, len, read(next, len)))
+                next += UInt64(len)
             }
+        }
+        fill()
+        while !inflight.isEmpty {
+            let (off, len, reply) = inflight.removeFirst()
+            guard var data = try Self.readData(try await reply.value(), path) else { break }
+            // Short read: fetch the rest of this piece before moving on.
+            let want = off < size ? min(Int(len), Int(size - off)) : 0
+            while data.count < want {
+                guard let more = try Self.readData(try await read(off + UInt64(data.count), UInt32(want - data.count)).value(), path),
+                      !more.isEmpty else { break }
+                data.append(more)
+            }
+            try out.write(contentsOf: data)
+            written += UInt64(data.count)
+            if !progress(Int64(written)) { throw FSError.cancelled }
+            if data.count < want { break }   // the file got shorter
             fill()
-            while !inflight.isEmpty {
-                let (off, len, task) = inflight.removeFirst()
-                guard var data = try await task.value else { break }
-                // Short read: fetch the rest of this chunk before moving on.
-                while data.count < Int(len) {
-                    guard let more = try await read(off + UInt64(data.count), len - UInt32(data.count)).value else { break }
-                    data.append(more)
-                }
-                try out.write(contentsOf: data)
-                written += UInt64(data.count)
-                if !progress(Int64(written)) { throw FSError.cancelled }
-                fill()
-            }
-            // The file may have grown since fstat: read sequentially to EOF.
+        }
+        // Size unknown (e.g. /proc) or the file has grown since: read on to the end.
+        if size == 0 || written > size || Int64(size) < offset {
             while true {
-                guard let more = try await read(written, Self.chunk).value, !more.isEmpty else { break }
+                guard let more = try Self.readData(try await read(written, Self.chunk).value(), path), !more.isEmpty else { break }
                 try out.write(contentsOf: more)
                 written += UInt64(more.count)
                 if !progress(Int64(written)) { throw FSError.cancelled }
             }
-        } catch {
-            for (_, _, t) in inflight { t.cancel() }
-            await closeHandle(h, ch)
-            throw error
+        } else if written < size {
+            throw FSError.server(LF("Operation failed: %@", path))
         }
-        await closeHandle(h, ch)
     }
 
     func upload(_ local: URL, to path: String, offset: Int64, progress: @escaping ProgressHandler) async throws {
         let ch = try await liveChannel()
+        ch.beginTransfer()
+        defer { ch.endTransfer() }
         let input = try FileHandle(forReadingFrom: local)
         defer { try? input.close() }
         try input.seek(toOffset: UInt64(offset))
         let flags = SFTPOpen.write | SFTPOpen.creat | (offset == 0 ? SFTPOpen.trunc : 0)
         let h = try handle(try await ch.request(SFTPType.open) { $0.string(path); $0.u32(flags); $0.attrs(SFTPAttrs()) }, path)
-        var inflight: [(Int, Task<Void, Error>)] = []
+        var inflight: [(Int, SFTPReply)] = []
         var acked = offset
+        func settleFirst() async throws {
+            let (n, reply) = inflight.removeFirst()
+            try check(try await reply.value(), path)
+            acked += Int64(n)
+            if !progress(acked) { throw FSError.cancelled }
+        }
         do {
             var pos = UInt64(offset)
-            while true {
-                guard let data = try input.read(upToCount: Int(Self.chunk)), !data.isEmpty else { break }
+            while let data = try input.read(upToCount: Int(Self.chunk)), !data.isEmpty {
+                while inflight.count >= ch.transferWindow { try await settleFirst() }
                 let off = pos
                 pos += UInt64(data.count)
-                let t = Task {
-                    let p = try await ch.request(SFTPType.write) { $0.bytes(h); $0.u64(off); $0.bytes(data) }
-                    try self.check(p, path)
-                }
-                inflight.append((data.count, t))
-                if inflight.count >= Self.window {
-                    let (n, first) = inflight.removeFirst()
-                    try await first.value
-                    acked += Int64(n)
-                    if !progress(acked) { throw FSError.cancelled }
-                }
-            }
-            while !inflight.isEmpty {
-                let (n, t) = inflight.removeFirst()
-                try await t.value
-                acked += Int64(n)
-                if !progress(acked) { throw FSError.cancelled }
+                // Writes reach the server in order, so an interrupted file never has holes and can be resumed.
+                inflight.append((data.count, ch.send(SFTPType.write) { $0.bytes(h); $0.u64(off); $0.bytes(data) }))
             }
         } catch {
-            for (_, t) in inflight { t.cancel() }
             await closeHandle(h, ch)
             throw error
         }
-        let p = try await ch.request(SFTPType.close) { $0.bytes(h) }
-        try check(p, path)
+        // Close goes out right behind the last write instead of waiting for it.
+        let closing = ch.send(SFTPType.close) { $0.bytes(h) }
+        while !inflight.isEmpty { try await settleFirst() }
+        try check(try await closing.value(), path)
     }
+
+    let maxParallelOperations = 16
 
     /// SFTP multiplexes requests over one connection, so transfers share it.
     func transferConnection() async throws -> FileSystem {

@@ -2,6 +2,7 @@
 "%@ failed (%d)." = "%@ zakończył się błędem (%d).";
 "%@ left" = "pozostało %@";
 "%@ of %@" = "%@ z %@";
+"%@ — %@" = "%@ — %@";
 "%d items" = "%d elem.";
 "%d of %d selected" = "Zaznaczono %d z %d";
 "%d saved" = "zapisane: %d";
@@ -62,7 +63,10 @@
 "Delete %@ from the server?" = "Usunąć %@ z serwera?";
 "Delete failed" = "Usuwanie nie powiodło się";
 "Delete favorite “%@”?" = "Usunąć ulubiony serwer „%@”?";
+"Deleted" = "Usunięto";
+"Deleted %d items" = "Usunięto elementów: %d";
 "Delete…" = "Usuń…";
+"Deleting… %d of %d" = "Usuwanie… %d z %d";
 "Disconnect" = "Rozłącz";
 "Disconnected." = "Rozłączono.";
 "Download to “%@”" = "Pobierz do „%@”";
@@ -115,6 +119,7 @@
 "Language" = "Język";
 "Last checked %@" = "Ostatnio sprawdzono %@";
 "Later" = "Później";
+"Listing folders… %d files found" = "Przeglądanie folderów… znaleziono plików: %d";
 "Listing folders… %d files found (%@)" = "Odczyt folderów… znaleziono plików: %d (%@)";
 "Local files" = "Pliki lokalne";
 "Local folder" = "Folder lokalny";

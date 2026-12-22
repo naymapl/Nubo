@@ -75,6 +75,27 @@ protocol FileSystem: AnyObject {
     /// Called when a transfer connection obtained above is no longer needed.
     func releaseTransferConnection(_ fs: FileSystem)
     func keepAlive() async
+    /// How many files one job may process at the same time.
+    var maxParallelOperations: Int { get }
+    /// Looks up several paths at once; paths that do not exist are left out.
+    func existing(_ paths: [String]) async throws -> [String: RemoteFile]
+}
+
+/// Runs `body` for every element, at most `limit` at a time; stops at the first error.
+/// `body` also gets a slot number (0..<limit) that no other running call has.
+func forEachParallel<T>(_ items: [T], limit: Int, _ body: @escaping (T, Int) async throws -> Void) async throws {
+    try await withThrowingTaskGroup(of: Int.self) { group in
+        var free = Array(0..<max(1, limit))
+        for item in items {
+            let slot: Int
+            if let s = free.popLast() { slot = s } else { slot = try await group.next()! }
+            group.addTask {
+                try await body(item, slot)
+                return slot
+            }
+        }
+        try await group.waitForAll()
+    }
 }
 
 extension FileSystem {
@@ -84,16 +105,13 @@ extension FileSystem {
 
     func keepAlive() async {}
 
-    func removeRecursively(_ file: RemoteFile) async throws {
-        if file.isDirectory && !file.isSymlink {
-            for child in try await list(file.path) {
-                try Task.checkCancellation()
-                try await removeRecursively(child)
-            }
-            try await removeDirectory(file.path)
-        } else {
-            try await removeFile(file.path)
+    func existing(_ paths: [String]) async throws -> [String: RemoteFile] {
+        let lock = NSLock()
+        var found: [String: RemoteFile] = [:]
+        try await forEachParallel(paths, limit: isLocal ? 4 : 32) { path, _ in
+            if let f = try await self.stat(path) { lock.locked { found[path] = f } }
         }
+        return found
     }
 
     /// Recursively enumerates a folder. Returns (path relative to `file`'s parent, entry) pairs, folders before their contents.
@@ -113,10 +131,11 @@ extension FileSystem {
 
     /// Like `walk`, but lists several folders at once (level by level) and reports
     /// progress as (files found, bytes found). Result order: parents before children.
-    func walkFast(_ root: RemoteFile, maxParallel: Int = 8,
+    /// With `followLinks: false` links to folders are listed but never entered (required for deleting).
+    func walkFast(_ root: RemoteFile, maxParallel: Int = 16, followLinks: Bool = true,
                   progress: @escaping @Sendable (Int, Int64) async -> Bool) async throws -> [(String, RemoteFile)] {
         var out: [(String, RemoteFile)] = [(root.name, root)]
-        guard root.isDirectory else { return out }
+        guard root.isDirectory && (followLinks || !root.isSymlink) else { return out }
         var files = 0
         var bytes: Int64 = 0
         var level: [(String, RemoteFile)] = [(root.name, root)]
@@ -148,7 +167,7 @@ extension FileSystem {
                 for c in results[i] {
                     let entry = (rel + "/" + c.name, c)
                     out.append(entry)
-                    if c.isDirectory { nextLevel.append(entry) }
+                    if c.isDirectory && (followLinks || !c.isSymlink) { nextLevel.append(entry) }
                 }
             }
             level = nextLevel

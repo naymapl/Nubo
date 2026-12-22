@@ -398,12 +398,8 @@ final class PaneModel: ObservableObject, Identifiable {
         guard Prompts.confirm(LF("Delete %@ from the server?", what),
                               (hasFolders ? L("Folders are deleted with all their contents. ") : "") + L("This cannot be undone."),
                               ok: L("Delete"), destructive: true) else { return }
-        isLoading = true
-        Task {
-            do {
-                for f in items { try await fs.removeRecursively(f) }
-            } catch { Prompts.error(L("Delete failed"), error) }
-            await refresh()
+        TransferManager.shared.enqueueDelete(items, on: fs, in: path) { job in
+            if case .failed(let m) = job.state { Prompts.error(L("Delete failed"), FSError.server(m)) }
         }
     }
 

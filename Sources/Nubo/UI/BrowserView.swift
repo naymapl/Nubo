@@ -104,7 +104,10 @@ struct TransfersToolbarButton: View {
         let active = manager.jobs.filter { $0.state.isActive || $0.state == .queued }
         let total = active.reduce(Int64(0)) { $0 + $1.totalBytes }
         let done = active.reduce(Int64(0)) { $0 + $1.doneBytes }
-        let fraction = total > 0 ? Double(done) / Double(total) : 0
+        // Deleting has no bytes to count, so then use the average of all jobs.
+        let fraction = active.contains { $0.kind == .delete }
+            ? active.reduce(0) { $0 + $1.fraction } / Double(active.count)
+            : (total > 0 ? Double(done) / Double(total) : 0)
         let preparing = !active.isEmpty && active.allSatisfy { $0.state != .running && $0.state != .paused }
         Button { isPresented.toggle() } label: {
             ZStack {
