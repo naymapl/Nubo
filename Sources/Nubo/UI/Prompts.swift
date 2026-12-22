@@ -27,8 +27,14 @@ enum Prompts {
         a.messageText = title
         a.informativeText = text
         let b = a.addButton(withTitle: ok)
-        if destructive { b.hasDestructiveAction = true }
-        a.addButton(withTitle: L("Cancel"))
+        let cancel = a.addButton(withTitle: L("Cancel"))
+        cancel.keyEquivalent = "\u{1b}"
+        if destructive {
+            b.hasDestructiveAction = true
+            // macOS takes Return away from destructive buttons when the alert opens; the user expects
+            // it to confirm, so give it back once the alert is running.
+            RunLoop.main.perform(inModes: [.modalPanel]) { b.keyEquivalent = "\r" }
+        }
         return a.runModal() == .alertFirstButtonReturn
     }
 
