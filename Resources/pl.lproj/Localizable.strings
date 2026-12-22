@@ -88,7 +88,6 @@
 "Execute" = "Wykonywanie";
 "Existing: %@, %@\nNew: %@, %@" = "Istniejący: %@, %@\nNowy: %@, %@";
 "Explicit (AUTH TLS, port 21)" = "Jawne (AUTH TLS, port 21)";
-"FTP opens a separate connection for each simultaneous transfer. SFTP shares one connection." = "FTP otwiera osobne połączenie dla każdego równoległego transferu. SFTP korzysta z jednego wspólnego połączenia.";
 "FTP options" = "Opcje FTP";
 "FTPS (explicit TLS)" = "FTPS (jawny TLS)";
 "FTPS (implicit TLS)" = "FTPS (niejawny TLS)";
@@ -130,6 +129,7 @@
 "Mode" = "Tryb";
 "Modified" = "Zmodyfikowano";
 "More" = "Więcej";
+"More SFTP connections speed up large files. If a server limits logins, choose 1. FTP opens a separate connection for each simultaneous transfer." = "Więcej połączeń SFTP przyspiesza duże pliki. Jeśli serwer ogranicza liczbę logowań, wybierz 1. FTP otwiera osobne połączenie dla każdego równoległego transferu.";
 "Move %@ to the Trash?" = "Przenieść %@ do Kosza?";
 "Move failed" = "Przenoszenie nie powiodło się";
 "Move to Trash" = "Przenieś do Kosza";
@@ -207,6 +207,7 @@
 "Resume" = "Wznów";
 "Resume All" = "Wznów wszystkie";
 "Retry (resumes where it stopped)" = "Ponów (wznawia od miejsca przerwania)";
+"SFTP connections per server" = "Połączenia SFTP na serwer";
 "SSH key" = "Klucz SSH";
 "Save" = "Zapisz";
 "Save as Favorite…" = "Zapisz jako ulubiony…";

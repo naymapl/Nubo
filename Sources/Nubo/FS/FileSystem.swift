@@ -37,6 +37,11 @@ enum FSError: LocalizedError {
 }
 
 extension Error {
+    var isDisconnect: Bool {
+        if case .disconnected? = self as? FSError { return true }
+        return false
+    }
+
     var isCancellation: Bool {
         if let e = self as? FSError, e.isCancelled { return true }
         if (self as? URLError)?.code == .cancelled { return true }

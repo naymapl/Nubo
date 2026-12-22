@@ -5,6 +5,11 @@ final class SFTPReply {
     private let lock = NSLock()
     private var result: Result<SFTPPacket, Error>?
     private var waiter: CheckedContinuation<SFTPPacket, Error>?
+    private let onComplete: (() -> Void)?
+
+    fileprivate init(onComplete: (() -> Void)?) { self.onComplete = onComplete }
+
+    var isDone: Bool { lock.locked { result != nil } }
 
     fileprivate func complete(_ r: Result<SFTPPacket, Error>) {
         let w: CheckedContinuation<SFTPPacket, Error>? = lock.locked {
@@ -14,6 +19,7 @@ final class SFTPReply {
             return waiter
         }
         w?.resume(with: r)
+        onComplete?()
     }
 
     /// May be awaited by one task at a time.
@@ -52,8 +58,9 @@ final class SFTPChannel {
 
     /// ssh itself keeps at most 2 MB in flight per direction. Files transferred at the same time
     /// share that budget, so browsing stays responsive during big transfers.
-    private static let maxInFlight = 64
-    var transferWindow: Int { lock.locked { max(4, Self.maxInFlight / max(1, activeTransfers)) } }
+    static let maxInFlight = 64
+    var load: Int { lock.locked { activeTransfers } }
+    func transferWindow(of limit: Int) -> Int { lock.locked { max(4, limit / max(1, activeTransfers)) } }
     func beginTransfer() { lock.locked { activeTransfers += 1 } }
     func endTransfer() { lock.locked { activeTransfers -= 1 } }
 
@@ -151,7 +158,7 @@ final class SFTPChannel {
     }
 
     /// Sends a request right away and returns its future answer. Requests reach the server in call order.
-    func send(_ type: UInt8, _ build: (inout SFTPWriter) -> Void) -> SFTPReply {
+    func send(_ type: UInt8, onComplete: (() -> Void)? = nil, _ build: (inout SFTPWriter) -> Void) -> SFTPReply {
         var w = SFTPWriter()
         w.u32(0) // length, filled in below
         w.u8(type)
@@ -160,7 +167,7 @@ final class SFTPChannel {
         var frame = w.data
         withUnsafeBytes(of: UInt32(frame.count - 4).bigEndian) { frame.replaceSubrange(0..<4, with: $0) }
 
-        let reply = SFTPReply()
+        let reply = SFTPReply(onComplete: onComplete)
         let closed: Error? = lock.locked {
             if let e = closedError { return e }
             let id = nextID

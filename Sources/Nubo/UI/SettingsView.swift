@@ -5,6 +5,7 @@ struct SettingsView: View {
     @AppStorage(AppLanguage.defaultsKey) private var language = AppLanguage.system.rawValue
     @AppStorage("showHiddenFiles") private var showHidden = false
     @AppStorage("maxConcurrentTransfers") private var maxConcurrent = 3
+    @AppStorage("sftpConnections") private var sftpConnections = 4
     @AppStorage("notifications") private var notifications = true
     @AppStorage("showMenuBarIcon") private var showMenuBar = true
     @AppStorage(EditManager.editorDefaultsKey) private var editorPath = ""
@@ -39,7 +40,10 @@ struct SettingsView: View {
                 Stepper(value: $maxConcurrent, in: 1...8) {
                     LabeledContent(L("Simultaneous transfers"), value: "\(maxConcurrent)")
                 }
-                Text(L("FTP opens a separate connection for each simultaneous transfer. SFTP shares one connection."))
+                Stepper(value: $sftpConnections, in: 1...8) {
+                    LabeledContent(L("SFTP connections per server"), value: "\(sftpConnections)")
+                }
+                Text(L("More SFTP connections speed up large files. If a server limits logins, choose 1. FTP opens a separate connection for each simultaneous transfer."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
