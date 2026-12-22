@@ -422,7 +422,7 @@ struct FileListView: NSViewRepresentable {
             case "name":
                 text = f.name
                 cell.imageView?.image = icon(for: f)
-                cell.imageView?.alphaValue = f.isHidden ? 0.55 : 1
+                cell.imageView?.alphaValue = f.isHidden ? 0.8 : 1
             case "size": text = f.isDirectory ? "—" : Fmt.size(f.size)
             case "modified": text = Fmt.date(f.modified)
             case "permissions": text = Fmt.permissions(f.permissions, isDirectory: f.isDirectory, isSymlink: f.isSymlink)
@@ -430,10 +430,16 @@ struct FileListView: NSViewRepresentable {
             }
             cell.textField?.stringValue = text
             if id.rawValue == "name" {
-                cell.textField?.textColor = f.isHidden ? .tertiaryLabelColor : .labelColor
+                // Hidden files: grey italics, still easy to read.
+                cell.textField?.textColor = f.isHidden ? .secondaryLabelColor : .labelColor
+                cell.textField?.font = f.isHidden ? Self.hiddenNameFont : Self.nameFont
             }
             return cell
         }
+
+        private static let nameFont = NSFont.systemFont(ofSize: 12)
+        private static let hiddenNameFont = NSFont(
+            descriptor: nameFont.fontDescriptor.withSymbolicTraits(.italic), size: 12) ?? nameFont
 
         private func makeCell(_ id: NSUserInterfaceItemIdentifier) -> NSTableCellView {
             let cell = NSTableCellView()
@@ -442,7 +448,7 @@ struct FileListView: NSViewRepresentable {
             tf.translatesAutoresizingMaskIntoConstraints = false
             tf.lineBreakMode = id.rawValue == "name" ? .byTruncatingMiddle : .byTruncatingTail
             switch id.rawValue {
-            case "name": tf.font = .systemFont(ofSize: 12)
+            case "name": tf.font = Self.nameFont
             case "permissions": tf.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
             default: tf.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             }
